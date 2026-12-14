@@ -633,7 +633,7 @@
       </div>
     </div>
 
-    <div class="section-block">
+    <div class="section-block" id="sectionAmount">
       <div class="block-label">// STEP 02 — 支援金額を入力</div>
       <div class="amount-input-wrap">
         <div class="amount-label">金額設定（最低金額以上であれば、いくらでも設定可能です）</div>
@@ -971,14 +971,12 @@
     document.body.appendChild(modal);
   }
 
-  function selectPlan(card) {
-    // digitalプラン以外は終了メッセージを出して処理を中断
-    if (card.dataset.plan !== 'digital') {
-      showCampaignEndedModal();
-      return;
-    }
+  // 現在受付中なのは DIGITAL のみ。ほかのプランは閲覧専用。
+  function isPlanOpen(plan) { return plan === 'digital'; }
 
-    // digitalプランの場合は今までの感じで通常通り使えるように処理
+  function selectPlan(card) {
+    // 受付終了プランも選択・詳細展開できるようにする。
+    // 購入の可否は validateForm と支払い処理側で判定する。
     document.querySelectorAll('.plan-card').forEach(c => c.classList.remove('selected'));
     card.classList.add('selected');
     state.plan = card.dataset.plan;
@@ -999,10 +997,17 @@
 
   function renderFlowSections() {
     const p = state.plan;
-    document.getElementById('sectionCredit').style.display = 'block';
+    const open = isPlanOpen(p);
+    // 受付終了プランでは商品画像・色・サイズは閲覧可能。
+    // 金額入力・個人情報入力は受付中のプランだけに表示する。
+    document.getElementById('sectionAmount').style.display = open ? 'block' : 'none';
+    document.getElementById('sectionCredit').style.display = open ? 'block' : 'none';
     document.getElementById('sectionTshirt').classList.toggle('visible', (p === 'merch' || p === 'vip'));
     document.getElementById('sectionPoster').classList.toggle('visible', (p === 'poster' || p === 'vip'));
-    document.getElementById('sectionShipping').classList.toggle('visible', (p === 'poster' || p === 'merch' || p === 'vip'));
+    document.getElementById('sectionShipping').classList.toggle('visible', open && (p === 'poster' || p === 'merch' || p === 'vip'));
+    document.getElementById('summaryNote').textContent = open
+      ? '// プランを選択して支援金額を入力してください。'
+      : '// 受付終了 — プラン内容のみご覧いただけます。';
   }
 
   function selectTshirtDesign(id, name, colorsCsv, card) {
@@ -1123,7 +1128,14 @@
   function validateForm() {
     const s = state;
     const validationMsg = document.getElementById('validationMsg');
-    if (!s.plan || s.amount < s.planMin) { deactivatePay(); return; }
+    if (!s.plan) { deactivatePay(); return; }
+    // 閲覧専用プランは未入力でもボタンを押せるが、支払い画面は開かない。
+    if (!isPlanOpen(s.plan)) {
+      validationMsg.style.display = 'none';
+      document.getElementById('payBtn').disabled = false;
+      return;
+    }
+    if (s.amount < s.planMin) { deactivatePay(); return; }
     if ((s.plan === 'merch' || s.plan === 'vip') && (!s.tshirtId || !s.tshirtColor || !s.tshirtSize)) {
       validationMsg.style.display = 'block'; deactivatePay(); return;
     }
@@ -1181,6 +1193,8 @@
   }
 
   async function postToGas(data) {
+    // 受付終了プランの注文データを送信しない。
+    if (!isPlanOpen(data.planKey)) throw new Error('こちらのプランの受付は終了しました。');
     const params = new URLSearchParams(data);
     const res = await fetch(GAS_URL, {
       method: 'POST',
@@ -1191,6 +1205,12 @@
   }
 
   function showPaymentModal() {
+    // 閲覧専用プランは決済画面の代わりに既存の受付終了メッセージを表示する。
+    if (state.plan && !isPlanOpen(state.plan)) {
+      showCampaignEndedModal();
+      return;
+    }
+    if (!isPlanOpen(state.plan) || document.getElementById('payBtn').disabled) return;
     const modal = document.createElement('div');
     modal.id = 'paymentModal';
     modal.className = 'payment-modal-overlay';
@@ -1245,6 +1265,11 @@
   }
 
   async function choosePayPal() {
+    if (!isPlanOpen(state.plan)) {
+      document.getElementById('paymentModal')?.remove();
+      showCampaignEndedModal();
+      return;
+    }
     document.getElementById('paymentModal')?.remove();
     const btn = document.getElementById('payBtn');
     const data = { ...collectFormData(), action: 'create', paymethod: 'paypal' };
@@ -1265,6 +1290,11 @@
   }
 
   async function choosePayPay() {
+    if (!isPlanOpen(state.plan)) {
+      document.getElementById('paymentModal')?.remove();
+      showCampaignEndedModal();
+      return;
+    }
     const paypayInput = document.getElementById('modalPaypayAccount');
     const paypayAccount = paypayInput ? paypayInput.value.trim() : '';
 
